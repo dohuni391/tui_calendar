@@ -1,6 +1,6 @@
 # Project Definition
 cmake_minimum_required(VERSION 3.10.0)
-project(calendarApp VERSION 0.1.0 LANGUAGES C CXX)
+project(tui_calendar VERSION 0.1.0 LANGUAGES C CXX)
 
 # Compiler Settings
 set(CMAKE_CXX_STANDARD 20)
@@ -29,8 +29,8 @@ add_library(calendar_lib STATIC ${CALENDAR_LIB_SOURCES})
 # Make the "include" directory available to targets linking this library
 target_include_directories(calendar_lib PUBLIC ${PROJECT_SOURCE_DIR}/include)
 
-# Main Executable Definition (tui_calendar_v2)
-add_executable(calendarApp src/main.cpp)
-target_link_libraries(calendarApp
+# Main Executable Definition (tui_calendar)
+add_executable(tui_calendar src/main.cpp)
+target_link_libraries(tui_calendar
   PRIVATE calendar_lib
 )

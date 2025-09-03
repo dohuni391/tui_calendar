@@ -4,14 +4,14 @@
 # Dependencies: None
 
 # Build the project
-cd CalendarApp
+cd tui_calendar
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 
 # Launch the project
-./build/calendarApp   # On Linux/macOS
-.\build\calendarApp.exe   # On Windows (PowerShell or Command Prompt)
-.\build\Release\calendarApp.exe # On Multi-Config Generators (Visual Studio)
+./build/tui_calendar   # On Linux/macOS
+.\build\tui_calendar.exe   # On Windows (PowerShell or Command Prompt)
+.\build\Release\tui_calendar.exe # On Multi-Config Generators (Visual Studio)
 
 help
 login Alice
@@ -67,7 +67,7 @@ export demo_output
 import demo_output
 exit
 
-.\build\Release\calendarApp.exe     # Or the command used to launch the project
+.\build\Release\tui_calendar.exe     # Or the command used to launch the project
 undo
 view --all
 redo
