@@ -1,0 +1,75 @@
+# Platform: Windows 10
+# IDE: VSCode
+# Compiler: g++ (via CMake)
+# Dependencies: None
+
+# Build the project
+cd CalendarApp
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+
+# Launch the project
+./build/calendarApp   # On Linux/macOS
+.\build\calendarApp.exe   # On Windows (PowerShell or Command Prompt)
+.\build\Release\calendarApp.exe # On Multi-Config Generators (Visual Studio)
+
+help
+login Alice
+add "Private Study"
+add "Public Seminar" --date="2025-05-20 14:00-16:00" --public --description="Open to all" --priority=1
+add "Public Conflict" --date="2025-05-20 14:00-16:00" --priority=2
+A
+view --date=2025-05-20
+view --all --public
+settz 2
+view --all --private
+settz 0
+add "Example Undo" --date=2025-06-16
+undo
+view --all
+redo
+view --all
+login Bob
+view --all
+undo
+redo
+view --all --search=Seminar
+add "Another Conflict" --date="2025-05-20 15:30-17:00" --priority=2
+2
+view --all --priority=2
+edit "Seminar"
+edit "Another"
+1
+1
+New Title
+quit
+login Charlie --admin
+add "Weekly Sync" --date="2025-05-01 10:00-11:00" --recur="FREQ=WEEKLY;BYDAY=FR"
+view --date=2025-05-01:2025-06-15 --limit=5
+add "Every Fourth Sunday" --date="2025-05-01 10:00-11:00" --recur="FREQ=MONTHLY;INTERVAL=1;BYDAY=4SU;COUNT=5"
+view --date=2025-05-01:2028-05-01
+edit "new"
+1
+2
+New Description
+quit
+login Bob
+view --all
+remove "new"
+1
+y
+login guest --guest
+view --all
+add "event"
+login Charlie
+view --all
+export demo_output
+import demo_output
+exit
+
+.\build\Release\calendarApp.exe     # Or the command used to launch the project
+undo
+view --all
+redo
+view --all
+exit
