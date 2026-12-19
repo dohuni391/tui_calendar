@@ -41,7 +41,12 @@ public:
     void setDay(int day);
     void setMonth(int month);
     void setYear(int year);
+    // Converts this date to the given timezone offset (shifts the clock time by the difference).
     void setTimezoneOffset(int offset);
+    // Labels this date as being in the given timezone offset without changing the clock time.
+    void assumeTimezoneOffset(int offset) { _timezoneOffset = offset; }
+    // Minutes since 0001-01-01 00:00 UTC, used for timezone-independent comparisons.
+    long long toUtcMinutes() const;
     
     void addMinutes(int minutes);
     void addHours(int hours);

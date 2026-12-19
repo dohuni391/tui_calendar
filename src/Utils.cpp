@@ -36,7 +36,7 @@ namespace utils {
         }
     }
 
-    std::pair<Date, Date> parseDateRange(const std::string& dateStr, bool& hasTime) {
+    std::pair<Date, Date> parseDateRange(const std::string& dateStr, bool& hasTime, int timezoneOffset) {
         std::pair<Date, Date> dateRange;
 
         std::regex YYYYMMDD("^(\\d{4})-(\\d{2})-(\\d{2})$");
@@ -61,18 +61,24 @@ namespace utils {
             size_t colonPos = dateStr.find(':');
             dateRange.first = Date::fromString(dateStr.substr(0, colonPos), hasTime);
             dateRange.second = Date::fromString(dateStr.substr(colonPos + 1), hasTime);
+            dateRange.second.addDays(1); // the end date is inclusive
         } else if (std::regex_match(dateStr, HHMMRange)) {
             // HH:MM-HH:MM
             size_t colonPos = dateStr.find('-');
             dateRange.first = Date::fromString(dateStr.substr(0, colonPos), hasTime);
             dateRange.second = Date::fromString(dateStr.substr(colonPos + 1), hasTime);
+            if (dateRange.second <= dateRange.first) {
+                dateRange.second.addDays(1); // e.g. 22:00-01:00 ends on the next day
+            }
         } else if (std::regex_match(dateStr, YYYYMMDD_HHMMRange)) {
             // YYYY-MM-DD HH:MM-HH:MM
             dateRange.first = Date::fromString(dateStr.substr(0, 16), hasTime);
-            dateRange.second = Date::fromString(dateStr.substr(17), hasTime);
-            dateRange.second.setDay(dateRange.first.getDay());
-            dateRange.second.setMonth(dateRange.first.getMonth());
-            dateRange.second.setYear(dateRange.first.getYear());
+            Date endTime = Date::fromString(dateStr.substr(17), hasTime);
+            dateRange.second = Date(endTime.getMinute(), endTime.getHour(),
+                                    dateRange.first.getDay(), dateRange.first.getMonth(), dateRange.first.getYear());
+            if (dateRange.second <= dateRange.first) {
+                dateRange.second.addDays(1); // e.g. 22:00-01:00 ends on the next day
+            }
         } else if (std::regex_match(dateStr, YYYYMMDDHHMMRange)) {
             // YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM
             dateRange.first = Date::fromString(dateStr.substr(0, 16), hasTime);
@@ -82,14 +88,22 @@ namespace utils {
                 "YYYY-MM-DD, YYYY-MM-DD HH:MM, YYYY-MM-DD:YYYY-MM-DD, HH:MM-HH:MM, YYYY-MM-DD HH:MM-HH:MM, YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM");
         }
 
+        if (dateRange.second < dateRange.first) {
+            throw std::invalid_argument("Invalid date range: the end is before the start.");
+        }
+
+        dateRange.first.assumeTimezoneOffset(timezoneOffset);
+        dateRange.second.assumeTimezoneOffset(timezoneOffset);
         return dateRange;
     }
 
     bool isInViewRange(const Date& startBound, const Date& endBound, const Date& startDate, const Date& endDate, bool isAllDay) {
-        if (isAllDay) {
-            return (startBound <= startDate && startDate < endBound) || (startBound < endDate && endDate < endBound);
-        } else {
-            return (startBound <= startDate && startDate <= endBound) || (startBound <= endDate && endDate <= endBound);
+        (void)isAllDay;
+        // Intervals overlap when each one starts before the other one ends.
+        // This also covers events that span the whole range.
+        if (startBound == endBound) {
+            return startDate <= startBound && startBound < endDate; // a single instant
         }
+        return startDate < endBound && startBound < endDate;
     }
 } // namespace Utils

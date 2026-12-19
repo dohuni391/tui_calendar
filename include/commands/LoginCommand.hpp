@@ -9,7 +9,7 @@ class LoginCommand : public Command {
 private:
     Calendar& _calendar;
     std::string _username;
-    User::Role _role;
+    User::Role _role = User::Role::USER;
     User _originalUser;
 
 public:

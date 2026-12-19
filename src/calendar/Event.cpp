@@ -1,13 +1,19 @@
 #include "calendar/Event.hpp"
 #include "Utils.hpp"
 
+#include <climits>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <algorithm>
 #include <set>
 
 Event::Event(const std::string& title, const std::string& description, Date startDate, Date endDate, int priority, bool isAllDay, bool isPublic, const RecurrenceRule& rule, const std::string& ownerUsername, int timezoneOffset)
-    : _title(title), _description(description), _priority(priority), _isAllDay(isAllDay), _isPublic(isPublic), _rule(rule), _ownerUsername(ownerUsername), _timezoneOffset(timezoneOffset) {
+    : _title(title), _description(description), _priority(priority), _isPublic(isPublic), _rule(rule), _isAllDay(isAllDay), _ownerUsername(ownerUsername), _timezoneOffset(timezoneOffset) {
+
+    // The given dates are wall-clock times in the given timezone offset.
+    startDate.assumeTimezoneOffset(timezoneOffset);
+    endDate.assumeTimezoneOffset(timezoneOffset);
 
     if (_isAllDay) {
         startDate.setHour(0);
@@ -34,11 +40,8 @@ Event::Event(const std::string& title, const std::string& description, Date star
 
     _durationInMinutes = Date::GetMinutesBetween(startDate, endDate);
     if (_durationInMinutes == INT_MAX) {
-        _endDate = startDate + _durationInMinutes; // Reset endDate to startDate if duration calculation fails
+        throw std::invalid_argument("Event duration is too long.");
     }
-
-    _startDate.setTimezoneOffset(timezoneOffset);
-    _endDate.setTimezoneOffset(timezoneOffset);
 
     if (_priority < 0 || _priority > 9) { // Moved priority validation here as it's independent of date logic
         _priority = 0; // Default priority
@@ -116,31 +119,47 @@ std::vector<Date> Event::getRecurrenceDates() const {
                 Date base = currentDate;
                 base.setDay(1);
                 if (_rule.getFrequency() == Freq::YEARLY) base.setMonth(_rule.getMonth() == 0 ? currentDate.getMonth() : _rule.getMonth());
+
+                // Collect this period's candidate dates, then add them in chronological order.
+                std::vector<Date> candidates;
                 if (by == RecurrenceRule::By::DATE) {
                     if (monthDays.empty()) monthDays.insert(_startDate.getDay());
                     for (int d : monthDays) {
                         if (d < 1 || d > base.getDaysInMonth()) continue;
                         Date temp = base;
                         temp.setDay(d);
-                        if (!addIfValid(temp)) return result;
+                        candidates.push_back(temp);
                     }
                 } else {
                     if (weekDays.empty()) {
                         weekDays.insert({_startDate.getDayOfWeekIndexInMonth(), _startDate.getDayOfWeek()});
                     }
+                    int daysInMonth = base.getDaysInMonth();
                     for (const auto& [nth, dow] : weekDays) {
                         int countDay = 0;
-                        for (int d = 1; d <= base.getDaysInMonth(); ++d) {
+                        for (int d = 1; d <= daysInMonth; ++d) {
                             Date temp = base;
                             temp.setDay(d);
-                            if (temp.getDayOfWeek() == dow) {
-                                ++countDay;
-                                if (countDay == nth || (nth < 0 && d + 7 * nth > 0)) {
-                                    if (!addIfValid(temp)) return result;
-                                }
+                            if (temp.getDayOfWeek() != dow) continue;
+                            ++countDay;
+                            bool matches;
+                            if (nth == 0) {
+                                matches = true; // e.g. "MO": every Monday of the month
+                            } else if (nth > 0) {
+                                matches = (countDay == nth);
+                            } else {
+                                // Negative: count from the end of the month (-1 = last)
+                                int fromEnd = (daysInMonth - d) / 7 + 1;
+                                matches = (fromEnd == -nth);
                             }
+                            if (matches) candidates.push_back(temp);
                         }
                     }
+                }
+                std::sort(candidates.begin(), candidates.end());
+                for (const Date& candidate : candidates) {
+                    if (candidate < _startDate) continue; // occurrences never precede the start date
+                    if (!addIfValid(candidate)) return result;
                 }
                 if (monthsToAdd > 0) currentDate.addMonths(monthsToAdd);
                 else currentDate.addYears(yearsToAdd);
@@ -155,27 +174,38 @@ std::vector<Date> Event::getRecurrenceDates() const {
 }
 
 bool Event::isOverlapping(const Event& other) const {
-    if (isRecurring()) {
-        // event is recurring.
-        // Get all start dates of its occurrences.
-        std::vector<Date> occurrencesStartDates = getRecurrenceDates();
-        int durationMinutes = getDuration(); // Get event duration in minutes
+    // Compare every occurrence of this event with every occurrence of the other event.
+    // Non-recurring events have exactly one occurrence (their start date).
+    auto toIntervals = [](const Event& e) {
+        std::vector<std::pair<long long, long long>> intervals;
+        for (const Date& start : e.getRecurrenceDates()) {
+            long long s = start.toUtcMinutes();
+            intervals.emplace_back(s, s + e.getDuration());
+        }
+        return intervals;
+    };
 
-        for (const Date& occurrenceStartDate : occurrencesStartDates) {
-            // Calculate the end date for this specific occurrence
-            Date occurrenceEndDate = occurrenceStartDate + durationMinutes;
-            
-            // Check if the newEvent's interval overlaps with this specific occurrence's interval.
-            if (getStartDate() < occurrenceEndDate && getEndDate() > occurrenceStartDate) {
-                return true; // Overlap found
+    auto mine = toIntervals(*this);
+    auto theirs = toIntervals(other);
+    for (const auto& [aStart, aEnd] : mine) {
+        for (const auto& [bStart, bEnd] : theirs) {
+            if (aStart < bEnd && aEnd > bStart) {
+                return true;
             }
         }
-    } else {
-        if (getStartDate() < other.getEndDate() && getEndDate() > other.getStartDate()) {
-            return true; // Overlap found
-        }
     }
-    return false; // No overlap found
+    return false;
+}
+
+void Event::convertTimezone(int offset) {
+    _timezoneOffset = offset;
+    if (_isAllDay) {
+        _startDate.assumeTimezoneOffset(offset);
+        _endDate.assumeTimezoneOffset(offset);
+    } else {
+        _startDate.setTimezoneOffset(offset);
+        _endDate.setTimezoneOffset(offset);
+    }
 }
 
 void Event::setTitle(const std::string& title) {
@@ -199,16 +229,10 @@ void Event::setIsAllDay(bool isAllDay) {
 void Event::setStartDate(const Date& startDate) {
     _startDate = startDate;
     _durationInMinutes = Date::GetMinutesBetween(_startDate, _endDate);
-    if (_durationInMinutes == INT_MAX) {
-        _endDate = _startDate + _durationInMinutes; // Reset endDate to startDate if duration calculation fails
-    }
 }
 void Event::setEndDate(const Date& endDate) {
     _endDate = endDate;
     _durationInMinutes = Date::GetMinutesBetween(_startDate, _endDate);
-    if (_durationInMinutes == INT_MAX) {
-        _endDate = _startDate + _durationInMinutes; // Reset endDate to startDate if duration calculation fails
-    }
 }
 
 const std::string Event::toIcalendarString() const {
@@ -300,10 +324,21 @@ std::vector<char> Event::toBinary() const {
     data.insert(data.end(), _ownerUsername.begin(), _ownerUsername.end());
 
     // Serialize Date objects
-    std::vector<char> startDateBinary = _startDate.toBinary();
+    // Dates are stored in UTC so that files are independent of the viewing timezone
+    // (all-day events are bound to calendar days, so they keep their clock time).
+    Date startUtc = _startDate;
+    Date endUtc = _endDate;
+    if (_isAllDay) {
+        startUtc.assumeTimezoneOffset(0);
+        endUtc.assumeTimezoneOffset(0);
+    } else {
+        startUtc.setTimezoneOffset(0);
+        endUtc.setTimezoneOffset(0);
+    }
+    std::vector<char> startDateBinary = startUtc.toBinary();
     data.insert(data.end(), startDateBinary.begin(), startDateBinary.end());
 
-    std::vector<char> endDateBinary = _endDate.toBinary();
+    std::vector<char> endDateBinary = endUtc.toBinary();
     data.insert(data.end(), endDateBinary.begin(), endDateBinary.end());
 
     // Serialize RecurrenceRule object
@@ -314,43 +349,58 @@ std::vector<char> Event::toBinary() const {
 }
 Event Event::fromBinary(const std::vector<char>& data) {
     size_t offset = 0;
+    auto need = [&](size_t bytes) {
+        if (bytes > data.size() || offset > data.size() - bytes) {
+            throw std::runtime_error("Corrupt event data.");
+        }
+    };
 
     // Deserialize title
     size_t titleSize;
+    need(sizeof(size_t));
     memcpy(&titleSize, data.data() + offset, sizeof(size_t));
     offset += sizeof(size_t);
+    need(titleSize);
     std::string title(data.data() + offset, data.data() + offset + titleSize);
     offset += titleSize;
 
     // Deserialize description
     size_t descriptionSize;
+    need(sizeof(size_t));
     memcpy(&descriptionSize, data.data() + offset, sizeof(size_t));
     offset += sizeof(size_t);
+    need(descriptionSize);
     std::string description(data.data() + offset, data.data() + offset + descriptionSize);
     offset += descriptionSize;
     
     // Deserialize primitive types
     int priority;
+    need(sizeof(int));
     memcpy(&priority, data.data() + offset, sizeof(int));
     offset += sizeof(int);
 
     bool isAllDay;
+    need(sizeof(bool));
     memcpy(&isAllDay, data.data() + offset, sizeof(bool));
     offset += sizeof(bool);
 
     bool isPublic;
+    need(sizeof(bool));
     memcpy(&isPublic, data.data() + offset, sizeof(bool));
     offset += sizeof(bool);
     
     // Deserialize owner username
     size_t usernameSize;
+    need(sizeof(size_t));
     memcpy(&usernameSize, data.data() + offset, sizeof(size_t));
     offset += sizeof(size_t);
+    need(usernameSize);
     std::string ownerUsername(data.data() + offset, data.data() + offset + usernameSize);
     offset += usernameSize;
 
     // Deserialize Date objects
     // Assuming Date::fromBinary knows its own size or handles it internally
+    need(2 * 6 * sizeof(int));
     std::vector<char> startDateData(data.begin() + offset, data.begin() + offset + 6 * sizeof(int)); // Size of Date binary data
     Date startDate = Date::fromBinary(startDateData);
     offset += startDateData.size();
@@ -399,14 +449,14 @@ std::string formattedDateRange(const Event& event) {
     if (event.isAllDay()) {
         oss << event.getStartDate().toString("YYYY-MM-DD");
         if (event.getDuration() > 1440) {
-            oss << "~ " << event.getEndDate().toString("YYYY-MM-DD");
+            oss << " ~ " << event.getEndDate().toString("YYYY-MM-DD");
         }
     } else {
         oss << event.getStartDate().toString("YYYY-MM-DD HH:MM");
         if (event.getStartDate().isSameDay(event.getEndDate())) {
             oss << " ~ " << event.getEndDate().toString("HH:MM");
         } else {
-            oss << "~ " << event.getEndDate().toString("YYYY-MM-DD HH:MM");
+            oss << " ~ " << event.getEndDate().toString("YYYY-MM-DD HH:MM");
         }
     }
     return oss.str();
@@ -426,11 +476,11 @@ std::ostream& operator<<(std::ostream& os, const Event& event) {
 
     // Indicate if this is a recurring event
     if (event.getRecurrenceRule().getFrequency() != RecurrenceRule::Frequency::NONE) {
-        std::cout << "[Recurring:" << event.getRecurrenceRule().toIcalendarString() << "]";
+        os << "[Recurring:" << event.getRecurrenceRule().toIcalendarString() << "] ";
     }
 
     if (event.isPublic()) {
-        std::cout << "[Public:" << event.getOwnerUsername() << "]";
+        os << "[Public:" << event.getOwnerUsername() << "] ";
     }
 
     if (event.getStartDate().getTimezoneOffset() != 0) {

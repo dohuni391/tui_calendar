@@ -37,6 +37,13 @@ void LoginCommand::validateArguments() {
     }
 }
 
+namespace {
+UserManager& getUserManager() {
+    static UserManager userManager;
+    return userManager;
+}
+} // namespace
+
 void showLoginMessage(const User& user) {
     std::cout << "Logged in as " << user.getUsername();
     if (user.getRole() == User::Role::ADMIN) {
@@ -50,7 +57,7 @@ void showLoginMessage(const User& user) {
 void LoginCommand::execute() {
     initializeArguments();
 
-    static UserManager userManager;  // Create or get the user manager
+    UserManager& userManager = getUserManager();
     // Check if user exists and get their role if they do
     if (userManager.userExists(_username)) {
         _role = userManager.getUserRole(_username);
@@ -74,6 +81,7 @@ void LoginCommand::undo() {
     User currentUser = _calendar.getUser();
     
     _calendar.setUser(_originalUser);
+    getUserManager().saveLastLoggedInUser(_originalUser);
 
     // Save the current user for redo
     _username = currentUser.getUsername();
@@ -89,46 +97,48 @@ void LoginCommand::redo() {
     User newUser(_username, _role);
     
     _calendar.setUser(newUser);
+    getUserManager().saveLastLoggedInUser(newUser);
     
     showLoginMessage(newUser);
 }
 
 std::vector<char> LoginCommand::serialize() const {
     std::vector<char> data;
+    writeCommandType(data, getName());
 
-    // Serialize command type and size
-    std::string commandType = getName();
-    size_t commandTypeSize = commandType.size();
-    data.resize(sizeof(size_t));
-    std::memcpy(data.data(), &commandTypeSize, sizeof(size_t));
-    data.insert(data.end(), commandType.begin(), commandType.end());
+    auto writeUser = [&data](const std::string& username, User::Role role) {
+        writeSize(data, username.size());
+        data.insert(data.end(), username.begin(), username.end());
+        int roleValue = static_cast<int>(role);
+        const char* bytes = reinterpret_cast<const char*>(&roleValue);
+        data.insert(data.end(), bytes, bytes + sizeof(int));
+    };
 
-    // Serialize the username
-    size_t usernameSize = _username.size();
-    size_t currentSize = data.size();
-    data.resize(currentSize + sizeof(size_t));
-    std::memcpy(data.data() + currentSize, &usernameSize, sizeof(size_t));
-    data.insert(data.end(), _username.begin(), _username.end());
-    
-    // Serialize the role
-    int role = static_cast<int>(_role);
-    currentSize = data.size();
-    data.resize(currentSize + sizeof(int));
-    std::memcpy(data.data() + currentSize, &role, sizeof(int));
-    
+    writeUser(_username, _role);
+    // The previous user is needed to undo the login after a restart
+    writeUser(_originalUser.getUsername(), _originalUser.getRole());
     return data;
 }
 
 void LoginCommand::deserialize(const std::vector<char>& data, size_t offset) {
-    // Deserialize the username
-    size_t usernameSize;
-    std::memcpy(&usernameSize, data.data() + offset, sizeof(size_t));
-    offset += sizeof(size_t);
-    _username = std::string(data.data() + offset, usernameSize);
-    offset += usernameSize;
+    auto readUser = [&data, &offset]() {
+        size_t usernameSize = readSize(data, offset);
+        if (usernameSize + sizeof(int) > data.size() - offset) {
+            throw std::runtime_error("Corrupt login command data.");
+        }
+        std::string username(data.data() + offset, usernameSize);
+        offset += usernameSize;
+        int role;
+        std::memcpy(&role, data.data() + offset, sizeof(int));
+        offset += sizeof(int);
+        if (role < User::Role::ADMIN || role > User::Role::GUEST) {
+            throw std::runtime_error("Corrupt login command data: invalid role.");
+        }
+        return User(username, static_cast<User::Role>(role));
+    };
 
-    // Deserialize the role
-    int role;
-    std::memcpy(&role, data.data() + offset, sizeof(int));
-    _role = static_cast<User::Role>(role);
+    User newUser = readUser();
+    _username = newUser.getUsername();
+    _role = newUser.getRole();
+    _originalUser = readUser();
 }

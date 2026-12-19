@@ -22,7 +22,7 @@ public:
     std::string getUniqueDescription() const override { return "export outfilename"; }
 
     std::vector<char> serialize() const override { return {}; };
-    void deserialize(const std::vector<char>& data, size_t offset) override {};
+    void deserialize(const std::vector<char>&, size_t) override {};
 };
 
 #endif // EXPORTCOMMAND_HPP

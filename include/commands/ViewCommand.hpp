@@ -39,7 +39,7 @@ public:
     std::string getUniqueDescription() const override { return "view [options]"; };
 
     std::vector<char> serialize() const override { return {}; };
-    void deserialize(const std::vector<char>& data, size_t offset) override {};
+    void deserialize(const std::vector<char>&, size_t) override {};
 };
 
 #endif // VIEW_COMMAND_HPP

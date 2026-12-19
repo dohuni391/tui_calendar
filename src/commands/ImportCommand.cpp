@@ -1,5 +1,6 @@
 #include "commands/ImportCommand.hpp"
 #include "security/Permission.hpp"
+#include <cstring>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,7 @@ void ImportCommand::validateArguments() {
 }
 
 void ImportCommand::execute() {
+    _canUndo = false;
     initializeArguments();
     // Check user permissions
     if (!Permission::canAddEvent(_calendar.getUser())) {
@@ -62,6 +64,9 @@ void ImportCommand::execute() {
                 // Parse the event
                 Event importedEvent = Event::fromIcalendarString(eventBuffer);
                 importedEvent.setOwnerUsername(_calendar.getUser().getUsername());
+                // Times in the file are wall-clock times in the current timezone
+                importedEvent.getStartDate().assumeTimezoneOffset(_calendar.getTimezoneOffset());
+                importedEvent.getEndDate().assumeTimezoneOffset(_calendar.getTimezoneOffset());
                 
                 // Check if the event already exists
                 if (_calendar.isEventExists(importedEvent)) {
@@ -88,6 +93,7 @@ void ImportCommand::execute() {
         }
         
         std::cout << "Import completed. " << _addedEvents.size() << " events imported." << std::endl;
+        _canUndo = !_addedEvents.empty();
         infile.close();
     }
     catch (const std::exception& e) {
@@ -115,46 +121,18 @@ void ImportCommand::redo() {
 
 std::vector<char> ImportCommand::serialize() const {
     std::vector<char> data;
-
-    // Serialize command type and size
-    std::string commandType = getName();
-    size_t commandTypeSize = commandType.size();
-    data.resize(sizeof(size_t));
-    std::memcpy(data.data(), &commandTypeSize, sizeof(size_t));
-    data.insert(data.end(), commandType.begin(), commandType.end());
-
-    // Serialize the _addedEvents vector
-    size_t numEvents = _addedEvents.size();
-    size_t currentSize = data.size();
-    data.resize(currentSize + sizeof(size_t));
-    std::memcpy(data.data() + currentSize, &numEvents, sizeof(size_t));
-
-    // Serialize each event
+    writeCommandType(data, getName());
+    writeSize(data, _addedEvents.size());
     for (const auto& event : _addedEvents) {
-        auto eventData = event.toBinary();
-        data.insert(data.end(), eventData.begin(), eventData.end());
+        writeEvent(data, event);
     }
-
     return data;
 }
 
 void ImportCommand::deserialize(const std::vector<char>& data, size_t offset) {
-    // Deserialize the _addedEvents vector
-    size_t numEvents;
-    std::memcpy(&numEvents, data.data() + offset, sizeof(size_t));
-    offset += sizeof(size_t);
-    
+    size_t numEvents = readSize(data, offset);
     _addedEvents.clear();
     for (size_t i = 0; i < numEvents; ++i) {
-        // Copy all remaining data for the event to process
-        auto eventData = std::vector<char>(data.begin() + offset, data.end());
-        
-        // Create the event and add it
-        Event event = Event::fromBinary(eventData);
-        _addedEvents.push_back(event);
-        
-        // Calculate how many bytes the event data used by serializing it again
-        auto serializedEvent = event.toBinary();
-        offset += serializedEvent.size();
+        _addedEvents.push_back(readEvent(data, offset));
     }
 }

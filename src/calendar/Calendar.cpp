@@ -78,13 +78,17 @@ std::vector<Event> Calendar::getEventsIncludingRecurring(std::function<bool(cons
 }
 
 void Calendar::addEvent(std::unique_ptr<Event> event) {
+    if (!event) return;
+    event->convertTimezone(_timezoneOffset);
     if (_user.getRole() == User::Role::ADMIN) {
+        // Admins may add events on behalf of other users: write the event into its owner's file.
         User temp = _user;
         User eventOwner(event->getOwnerUsername(), User::Role::USER); // Create a temp user
         setUser(eventOwner);
         _events.push_back(std::move(event));
         saveToBinaryFile();
-        setUser(temp); // Restore original user
+        setUser(temp); // Restore original user (reloads all events, including the new one)
+        return;
     }
     _events.push_back(std::move(event));
 }
@@ -98,6 +102,7 @@ void Calendar::removeEvent(const Event& event) {
         _events.erase(it, _events.end());
         saveToBinaryFile();
         setUser(temp); // Restore original user
+        return;
     }
 
     auto it = std::remove_if(_events.begin(), _events.end(),
@@ -105,7 +110,7 @@ void Calendar::removeEvent(const Event& event) {
     _events.erase(it, _events.end());
 }
 void Calendar::removeEvent(int index) {
-    if (index >= 0 && index < _events.size()) _events.erase(_events.begin() + index);
+    if (index >= 0 && static_cast<size_t>(index) < _events.size()) _events.erase(_events.begin() + index);
 }
 
 bool Calendar::isEventExists(const Event& event) const {
@@ -130,8 +135,7 @@ void Calendar::setTimezoneOffset(int offset) {
     _timezoneOffset = offset;
     for (auto& event : _events) {
         if (event) {
-            event->getStartDate().setTimezoneOffset(offset);
-            event->getEndDate().setTimezoneOffset(offset);
+            event->convertTimezone(offset);
         }
     }
 }
@@ -225,9 +229,20 @@ std::vector<Event> Calendar::loadFromBinaryFile(const std::string& filename) {
         throw std::runtime_error("Could not open file for reading: " + filename);
     }
 
+    infile.seekg(0, std::ios::end);
+    const size_t fileSize = static_cast<size_t>(infile.tellg());
+    infile.seekg(0, std::ios::beg);
+
+    auto readSize = [&]() {
+        size_t value = 0;
+        if (!infile.read(reinterpret_cast<char*>(&value), sizeof(size_t)) || value > fileSize) {
+            throw std::runtime_error("Corrupt calendar file: " + filename);
+        }
+        return value;
+    };
+
     // Deserialize user
-    size_t usernameSize;
-    infile.read(reinterpret_cast<char*>(&usernameSize), sizeof(size_t));
+    size_t usernameSize = readSize();
     std::string username(usernameSize, ' ');
     infile.read(&username[0], usernameSize);
     
@@ -236,13 +251,13 @@ std::vector<Event> Calendar::loadFromBinaryFile(const std::string& filename) {
     infile.read(reinterpret_cast<char*>(&role), sizeof(User::Role));
 
     // Deserialize events
-    size_t numEvents;
-    infile.read(reinterpret_cast<char*>(&numEvents), sizeof(size_t));
+    size_t numEvents = readSize();
     for (size_t i = 0; i < numEvents; ++i) {
-        size_t eventBinarySize;
-        infile.read(reinterpret_cast<char*>(&eventBinarySize), sizeof(size_t));
+        size_t eventBinarySize = readSize();
         std::vector<char> eventBinary(eventBinarySize);
-        infile.read(eventBinary.data(), eventBinarySize);
+        if (!infile.read(eventBinary.data(), eventBinarySize)) {
+            throw std::runtime_error("Corrupt calendar file: " + filename);
+        }
         events.push_back(Event::fromBinary(eventBinary));
     }
     infile.close();
@@ -286,7 +301,9 @@ void Calendar::loadAllCalendarEvents(std::function<bool(const Event&)> predicate
             try {
                 for (const auto& event : loadFromBinaryFile(entry.path().string())) {
                     if (predicate(event)) {
-                        _events.push_back(std::make_unique<Event>(event));
+                        auto loaded = std::make_unique<Event>(event);
+                        loaded->convertTimezone(_timezoneOffset);
+                        _events.push_back(std::move(loaded));
                     }
                 }
             } catch (const std::exception& e) {

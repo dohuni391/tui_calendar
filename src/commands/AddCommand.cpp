@@ -1,6 +1,7 @@
 #include "commands/AddCommand.hpp"
 #include "security/Permission.hpp"
 #include "Utils.hpp"
+#include <cstring>
 #include <iostream>
 #include <regex>
 #include <sstream>
@@ -30,7 +31,10 @@ void AddCommand::initializeArguments() {
     if (dateStr.empty()) {
         dateRange = {Date::GetToday(), Date::GetToday()};
     } else {
-        dateRange = utils::parseDateRange(dateStr, hasTime);
+        dateRange = utils::parseDateRange(dateStr, hasTime, _calendar.getTimezoneOffset());
+    }
+    if (priority < 0 || priority > 9) {
+        throw std::invalid_argument("Priority must be between 0 and 9.");
     }
     bool isAllDay = !hasTime;
 
@@ -45,6 +49,8 @@ void AddCommand::validateArguments() {
 }
 
 void AddCommand::execute() {
+    _canUndo = false; // only recorded in the undo history once an event was actually added
+
     // Check user permissions
     if (!Permission::canAddEvent(_calendar.getUser())) {
         std::cout << "Permission denied: You don't have permission to add events." << std::endl;
@@ -106,7 +112,8 @@ void AddCommand::execute() {
         } else if ((choice == "R" || choice == "r") && !suggestions.empty()) {
             std::cout << "Enter slot number: ";
             std::getline(std::cin, choice);
-            int idx = utils::parseInt(choice);
+            int idx = 0;
+            try { idx = utils::parseInt(choice); } catch (const std::exception&) { idx = 0; }
             if (idx >= 1 && idx <= (int)suggestions.size()) {
                 _eventToAdd.setStartDate(suggestions[idx-1]);
                 _eventToAdd.setEndDate(suggestions[idx-1] + duration);
@@ -130,6 +137,7 @@ void AddCommand::execute() {
     }
     _calendar.addEvent(std::make_unique<Event>(_eventToAdd));
     _added = true;
+    _canUndo = true;
     std::cout << "Event added: " << _eventToAdd.getTitle() << "\n";
 }
 
@@ -148,30 +156,17 @@ void AddCommand::redo() {
 
 std::vector<char> AddCommand::serialize() const {
     std::vector<char> data;
-
-    // Serialize command type and size
-    std::string commandType = getName();
-    size_t commandTypeSize = commandType.size();
-    data.resize(sizeof(size_t));
-    std::memcpy(data.data(), &commandTypeSize, sizeof(size_t));
-    data.insert(data.end(), commandType.begin(), commandType.end());
-
-    // Serialize the boolean _added
+    writeCommandType(data, getName());
     data.push_back(_added ? 1 : 0);
-
-    // Serialize the event
-    auto eventData = _eventToAdd.toBinary();
-    data.insert(data.end(), eventData.begin(), eventData.end());
-    
+    writeEvent(data, _eventToAdd);
     return data;
 }
 
 void AddCommand::deserialize(const std::vector<char>& data, size_t offset) {
-    // Deserialize the boolean _added
+    if (offset >= data.size()) {
+        throw std::runtime_error("Corrupt add command data.");
+    }
     _added = data[offset] == 1;
     offset += 1;
-    
-    // Deserialize the event
-    auto eventData = std::vector<char>(data.begin() + offset, data.begin() + offset + sizeof(Event));
-    _eventToAdd = Event::fromBinary(eventData);
+    _eventToAdd = readEvent(data, offset);
 }

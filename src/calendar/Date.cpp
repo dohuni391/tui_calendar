@@ -1,6 +1,8 @@
 #include "calendar/Date.hpp"
 #include "Utils.hpp"
 
+#include <climits>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <regex>
@@ -35,8 +37,7 @@ int Date::getDayOfWeek() const {
     return GetDayOfWeek(_day, _month, _year);
 }
 int Date::getDayOfWeekIndexInMonth() const {
-    int firstDayOfMonth = GetDayOfWeek(1, _month, _year);
-    return (firstDayOfMonth + _day - 1) % 7; // Adjusting for the first day of the month
+    return (_day - 1) / 7 + 1; // e.g. the 8th-14th is the 2nd occurrence of that weekday
 }
 int Date::getDaysInMonth() const {
     return GetDaysInMonth(_month, _year);
@@ -85,51 +86,32 @@ void Date::setYear(int year) {
     _year = year;
 }
 void Date::setTimezoneOffset(int offset) {
+    int delta = offset - _timezoneOffset;
     _timezoneOffset = offset;
-    addHours(offset);
+    addHours(delta);
+}
+
+long long Date::toUtcMinutes() const {
+    long long days = _GetTotalDays(_day, _month, _year) - 1;
+    return days * 1440LL + _hour * 60LL + _minute - _timezoneOffset * 60LL;
 }
 
 void Date::addMinutes(int minutes) {
-    if (minutes < 0) {
-        for (int i = 0; i < -minutes; ++i) {
-            if (_minute == 0) {
-                addHours(-1);
-                setMinute(59);
-            } else {
-                setMinute(_minute - 1);
-            }
-        }
-    } else {
-        for (int i = 0; i < minutes; ++i) {
-            if (_minute == 59) {
-                addHours(1);
-                setMinute(0);
-            } else {
-                setMinute(_minute + 1);
-            }
-        }
+    long long total = _hour * 60LL + _minute + minutes;
+    long long dayShift = total / 1440;
+    total %= 1440;
+    if (total < 0) { // floor division for negative values
+        total += 1440;
+        --dayShift;
+    }
+    _hour = static_cast<int>(total / 60);
+    _minute = static_cast<int>(total % 60);
+    if (dayShift != 0) {
+        addDays(static_cast<int>(dayShift));
     }
 }
 void Date::addHours(int hours) {
-    if (hours < 0) {
-        for (int i = 0; i < -hours; ++i) {
-            if (_hour == 0) {
-                addDays(-1);
-                setHour(23);
-            } else {
-                setHour(_hour - 1);
-            }
-        }
-    } else {
-        for (int i = 0; i < hours; ++i) {
-            if (_hour == 23) {
-                addDays(1);
-                setHour(0);
-            } else {
-                setHour(_hour + 1);
-            }
-        }
-    }
+    addMinutes(hours * 60);
 }
 void Date::addDays(int days) {
     if (days < 0) {
@@ -216,13 +198,7 @@ std::string Date::GetMonthName(int month) {
 }
 
 int Date::GetMinutesBetween(const Date& start, const Date& end) {
-    long long totalDaysSinceEpochStart = start._GetTotalDays(start._day, start._month, start._year) - 1;
-    long long totalMinutesStart = totalDaysSinceEpochStart * 1440LL + start._hour * 60LL + start._minute;
-
-    long long totalDaysSinceEpochEnd = end._GetTotalDays(end._day, end._month, end._year) - 1;
-    long long totalMinutesEnd = totalDaysSinceEpochEnd * 1440LL + end._hour * 60LL + end._minute;
-
-    long long diffMinutes = totalMinutesEnd - totalMinutesStart;
+    long long diffMinutes = end.toUtcMinutes() - start.toUtcMinutes();
 
     int duration = (diffMinutes > INT_MAX) ? INT_MAX : (diffMinutes < INT_MIN) ? INT_MIN : static_cast<int>(diffMinutes);
     return duration;
@@ -260,7 +236,8 @@ std::string Date::toString(const std::string& format) const {
         oss << std::setfill('0')
             << std::setw(4) << _year
             << "-" << std::setw(2) << _month
-            << "-" << std::setw(2) << _day << " ";
+            << "-" << std::setw(2) << _day;
+        if (time) oss << " ";
     }
 
     if (time) {
@@ -419,17 +396,13 @@ Date Date::fromBinary(const std::vector<char>& data) {
 }
 
 bool Date::operator==(const Date& other) const {
-    return _minute == other._minute && _hour == other._hour && _day == other._day && _month == other._month && _year == other._year;
+    return toUtcMinutes() == other.toUtcMinutes();
 }
 bool Date::operator!=(const Date& other) const {
     return !(*this == other);
 }
 bool Date::operator<(const Date& other) const {
-    if (_year != other._year) return _year < other._year;
-    if (_month != other._month) return _month < other._month;
-    if (_day != other._day) return _day < other._day;
-    if (_hour != other._hour) return _hour < other._hour;
-    return _minute < other._minute;
+    return toUtcMinutes() < other.toUtcMinutes();
 }
 bool Date::operator<=(const Date& other) const {
     return *this < other || *this == other;
