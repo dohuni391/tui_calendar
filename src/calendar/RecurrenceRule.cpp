@@ -1,6 +1,7 @@
 #include "calendar/RecurrenceRule.hpp"
 #include "Utils.hpp"
 
+#include <cstring>
 #include <map>
 #include <sstream>
 
@@ -8,7 +9,7 @@ const Date RecurrenceRule::MAX_DATE = Date(1,1,3000);
 const int RecurrenceRule::MAX_COUNT = 1000;
 
 RecurrenceRule::RecurrenceRule(int interval, Frequency frequency, int month, By by, std::set<int> daysOfMonth, std::set<DayOfWeek> daysOfWeekArray, Ends ends, int count, Date endDate) 
-: _interval(interval), _frequency(frequency), _daysOfWeek(daysOfWeekArray), _daysOfMonth(daysOfMonth), _by(by), _month(month), _ends(ends), _count(count), _endDate(endDate) {
+: _interval(interval), _frequency(frequency), _ends(ends), _count(count), _endDate(endDate), _by(by), _daysOfMonth(daysOfMonth), _daysOfWeek(daysOfWeekArray), _month(month) {
     if (interval <= 0) {
         throw std::invalid_argument("Interval must be positive.");
     }
@@ -133,7 +134,7 @@ const std::string RecurrenceRule::toIcalendarString() const {
     ss << "FREQ=" << freqMap.at(_frequency);
     ss << ";INTERVAL=" << getInterval();
 
-    if (_frequency == Frequency::WEEKLY) {
+    if (_frequency == Frequency::WEEKLY && !_daysOfWeek.empty()) {
         ss << ";BYDAY=";
         const auto& daysOfWeek = getDaysOfWeekArray();
         bool isFirst = true;
@@ -144,13 +145,13 @@ const std::string RecurrenceRule::toIcalendarString() const {
             }
         }
     } else if (_frequency== Frequency::MONTHLY) {
-        if (_by == By::DAY) {
+        if (_by == By::DAY && !_daysOfWeek.empty()) {
             const auto& daysOfWeek = getDaysOfWeek();
             ss << ";BYDAY=";
             for (const auto& dayOfWeek : daysOfWeek) {
                 ss << (dayOfWeek == *daysOfWeek.begin() ? "" : ",") << dayOfWeek.first << dayOfWeekStr[dayOfWeek.second];
             }
-        } else if (_by == By::DATE) {
+        } else if (_by == By::DATE && !_daysOfMonth.empty()) {
             const auto& daysOfMonth = getDaysOfMonth();
             ss << ";BYMONTHDAY=";
             for (const auto& day : daysOfMonth) {
@@ -158,15 +159,15 @@ const std::string RecurrenceRule::toIcalendarString() const {
             }
         }
     } else if (_frequency == Frequency::YEARLY) {
-        ss << ";BYMONTH=" << _month;
-        if (_by == By::DAY) {
+        if (_month != 0) ss << ";BYMONTH=" << _month;
+        if (_by == By::DAY && !_daysOfWeek.empty()) {
             const auto& daysOfWeek = getDaysOfWeek();
             ss << ";BYDAY=";
             for (const auto& day : daysOfWeek) {
                 ss << (day == *daysOfWeek.begin() ? "" : ",") << day.first << dayOfWeekStr[day.second];
             }
 
-        } else if (_by == By::DATE) {
+        } else if (_by == By::DATE && !_daysOfMonth.empty()) {
             const auto& daysOfMonth = getDaysOfMonth();
             ss << ";BYMONTHDAY=";
             for (const auto& day : daysOfMonth) {
@@ -323,37 +324,45 @@ RecurrenceRule RecurrenceRule::fromIcalendarString(const std::string& rruleStrin
     return rule;
 }
 
+namespace {
+void appendBytes(std::vector<char>& data, const void* src, size_t bytes) {
+    size_t oldSize = data.size();
+    data.resize(oldSize + bytes);
+    memcpy(data.data() + oldSize, src, bytes);
+}
+} // namespace
+
 std::vector<char> RecurrenceRule::toBinary() const {
     std::vector<char> data;
 
     // Serialize simple members
-    data.insert(data.end(), reinterpret_cast<const char*>(&_interval), reinterpret_cast<const char*>(&_interval) + sizeof(int));
-    data.insert(data.end(), reinterpret_cast<const char*>(&_frequency), reinterpret_cast<const char*>(&_frequency) + sizeof(Frequency));
-    data.insert(data.end(), reinterpret_cast<const char*>(&_ends), reinterpret_cast<const char*>(&_ends) + sizeof(Ends));
-    data.insert(data.end(), reinterpret_cast<const char*>(&_count), reinterpret_cast<const char*>(&_count) + sizeof(int));
+    appendBytes(data, &_interval, sizeof(int));
+    appendBytes(data, &_frequency, sizeof(Frequency));
+    appendBytes(data, &_ends, sizeof(Ends));
+    appendBytes(data, &_count, sizeof(int));
 
     // Serialize Date object
     std::vector<char> endDateBinary = _endDate.toBinary();
     data.insert(data.end(), endDateBinary.begin(), endDateBinary.end());
 
-    data.insert(data.end(), reinterpret_cast<const char*>(&_by), reinterpret_cast<const char*>(&_by) + sizeof(By));
+    appendBytes(data, &_by, sizeof(By));
 
     // Serialize std::vector<int> _daysOfMonth
     size_t daysOfMonthSize = _daysOfMonth.size();
-    data.insert(data.end(), reinterpret_cast<const char*>(&daysOfMonthSize), reinterpret_cast<const char*>(&daysOfMonthSize) + sizeof(size_t));
+    appendBytes(data, &daysOfMonthSize, sizeof(size_t));
     for (int day : _daysOfMonth) {
-        data.insert(data.end(), reinterpret_cast<const char*>(&day), reinterpret_cast<const char*>(&day) + sizeof(int));
+        appendBytes(data, &day, sizeof(int));
     }
 
     // Serialize std::vector<DayOfWeek> _daysOfWeek
     size_t daysOfWeekSize = _daysOfWeek.size();
-    data.insert(data.end(), reinterpret_cast<const char*>(&daysOfWeekSize), reinterpret_cast<const char*>(&daysOfWeekSize) + sizeof(size_t));
+    appendBytes(data, &daysOfWeekSize, sizeof(size_t));
     for (const auto& dayOfWeek : _daysOfWeek) {
-        data.insert(data.end(), reinterpret_cast<const char*>(&dayOfWeek.first), reinterpret_cast<const char*>(&dayOfWeek.first) + sizeof(int));
-        data.insert(data.end(), reinterpret_cast<const char*>(&dayOfWeek.second), reinterpret_cast<const char*>(&dayOfWeek.second) + sizeof(int));
+        appendBytes(data, &dayOfWeek.first, sizeof(int));
+        appendBytes(data, &dayOfWeek.second, sizeof(int));
     }
 
-    data.insert(data.end(), reinterpret_cast<const char*>(&_month), reinterpret_cast<const char*>(&_month) + sizeof(int));
+    appendBytes(data, &_month, sizeof(int));
 
     return data;
 }
@@ -361,51 +370,52 @@ RecurrenceRule RecurrenceRule::fromBinary(const std::vector<char>& data) {
     RecurrenceRule rule;
     size_t offset = 0;
 
+    // Copies `bytes` bytes into `dest`, checking that enough data remains
+    auto read = [&](void* dest, size_t bytes) {
+        if (bytes > data.size() || offset > data.size() - bytes) {
+            throw std::runtime_error("Corrupt recurrence rule data.");
+        }
+        memcpy(dest, data.data() + offset, bytes);
+        offset += bytes;
+    };
+
     // Deserialize simple members
-    memcpy(&rule._interval, data.data() + offset, sizeof(int));
-    offset += sizeof(int);
-    memcpy(&rule._frequency, data.data() + offset, sizeof(Frequency));
-    offset += sizeof(Frequency);
-    memcpy(&rule._ends, data.data() + offset, sizeof(Ends));
-    offset += sizeof(Ends);
-    memcpy(&rule._count, data.data() + offset, sizeof(int));
-    offset += sizeof(int);
+    read(&rule._interval, sizeof(int));
+    read(&rule._frequency, sizeof(Frequency));
+    read(&rule._ends, sizeof(Ends));
+    read(&rule._count, sizeof(int));
 
     // Deserialize Date object
-    std::vector<char> endDateData(data.begin() + offset, data.begin() + offset + 6 * sizeof(int)); // Size of Date binary data
+    std::vector<char> endDateData(6 * sizeof(int)); // Size of Date binary data
+    read(endDateData.data(), endDateData.size());
     rule._endDate = Date::fromBinary(endDateData);
-    offset += endDateData.size();
 
-    memcpy(&rule._by, data.data() + offset, sizeof(By));
-    offset += sizeof(By);
+    read(&rule._by, sizeof(By));
 
-    // Deserialize std::vector<int> _daysOfMonth
+    // Deserialize _daysOfMonth
     size_t daysOfMonthSize;
-    memcpy(&daysOfMonthSize, data.data() + offset, sizeof(size_t));
-    offset += sizeof(size_t);
+    read(&daysOfMonthSize, sizeof(size_t));
     for (size_t i = 0; i < daysOfMonthSize; ++i) {
         int day;
-        memcpy(&day, data.data() + offset, sizeof(int));
+        read(&day, sizeof(int));
         rule._daysOfMonth.insert(day);
-        offset += sizeof(int);
     }
 
-    // Deserialize std::vector<DayOfWeek> _daysOfWeek
+    // Deserialize _daysOfWeek
     size_t daysOfWeekSize;
-    memcpy(&daysOfWeekSize, data.data() + offset, sizeof(size_t));
-    offset += sizeof(size_t);
+    read(&daysOfWeekSize, sizeof(size_t));
     for (size_t i = 0; i < daysOfWeekSize; ++i) {
         std::pair<int, int> dayOfWeekPair;
-        memcpy(&dayOfWeekPair.first, data.data() + offset, sizeof(int));
-        offset += sizeof(int);
-        memcpy(&dayOfWeekPair.second, data.data() + offset, sizeof(int));
-        offset += sizeof(int);
+        read(&dayOfWeekPair.first, sizeof(int));
+        read(&dayOfWeekPair.second, sizeof(int));
         rule._daysOfWeek.insert(dayOfWeekPair);
     }
 
-    memcpy(&rule._month, data.data() + offset, sizeof(int));
-    offset += sizeof(int);
+    read(&rule._month, sizeof(int));
 
+    if (rule._interval <= 0 || rule._month < 0 || rule._month > 12) {
+        throw std::runtime_error("Corrupt recurrence rule data.");
+    }
     return rule;
 }
 

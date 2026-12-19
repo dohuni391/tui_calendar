@@ -1,93 +1,135 @@
-# CalendarApp
+# tui_calendar
 
-A terminal-based calendar application supporting multiple user roles, event management, and advanced recurrence handling.
+A terminal-based calendar application with multiple user roles, recurring events (iCalendar RRULE), conflict detection, timezone support, undo/redo and `.ics` import/export.
 
 ## Features
 
-* **User Roles & Permissions**
+* **User roles and permissions**
+  * **Guest**: can only view public events. Cannot add, edit or remove events.
+  * **User**: manages their own events and can view everyone's public events.
+  * **Admin**: full access to all events, including other users' private events.
+* **Event management**
+  * Add, edit and remove events. Titles are matched partially and case-insensitively.
+  * Public or private events, descriptions and priorities (1–9).
+  * Recurring events using iCalendar RRULE syntax (e.g. every Friday, the last Friday of each month).
+  * Conflict detection when adding an event, with suggested free time slots.
+* **Undo/redo** for every command that changes data. The history is kept across restarts.
+* **Timezones**: view and enter times in any UTC offset. Events are stored in UTC, so changing the offset never alters the stored events. All-day events keep their date.
+* **Persistence**: data is saved automatically, and the last logged-in user is logged back in on startup.
+* **Import/export** of `.ics` files, with a prompt for duplicates.
 
-  * **Guest**: View public events only. Cannot add or modify events.
-  * **User**: Manage private events and view all public events.
-  * **Admin**: Full access to all events, including other users’ private events.
+## Building
 
-* **Event Management**
-
-  * Add, edit, and remove events with support for partial title matching.
-  * Set events as public or private.
-  * Event descriptions and priority filtering.
-  * Recurring events with iCalendar RRULE support (e.g., weekly on Fridays).
-  * Conflict detection and handling.
-
-* **Command Interface**
-
-  * Interactive commands: `login`, `add`, `view`, `edit`, `remove`, `undo`, `redo`, `export`, `import`, `settz`, `help`, `exit`.
-  * Date/time filtering including ranges and specific timestamps.
-  * Search and limit results.
-  * Undo/redo for all modifying commands (except `view` and `export`).
-  * Persistent user session across restarts (auto-login last user).
-
-* **Timezone Management**
-
-  * Set timezone offset to view events adjusted to different timezones.
-
-* **Data Import/Export**
-
-  * Import and export calendar data using `.ics` files with duplicate handling.
-
-## Installation
-
-Requires CMake and a C++ compiler (tested with g++ on Windows 10).
+Requires CMake 3.10+ and a C++20 compiler (GCC, Clang or MSVC). No other dependencies.
 
 ```bash
-cd CalendarApp
+cd tui_calendar
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-## Usage
-
-Run the application:
+## Running
 
 ```bash
-./build/calendarApp   # On Linux/macOS
-.\build\calendarApp.exe   # On Windows (PowerShell or Command Prompt)
-.\build\Release\calendarApp.exe # On Multi-Config Generators (Visual Studio)
+./build/tui_calendar               # Linux/macOS
+.\build\tui_calendar.exe           # Windows
+.\build\Release\tui_calendar.exe   # Multi-config generators (Visual Studio)
 ```
 
-Example commands (entered interactively or piped from a script):
+Commands are typed at the `>` prompt. You can also pipe a script into the program: it exits at the end of the input.
+
+```bash
+./build/tui_calendar < my_commands.txt
+```
+
+Data is stored in a `calendar_data/` folder in the **current working directory**, so run the program from the same folder each time.
+
+## Quick example
 
 ```
 login Alice
-add "Team Meeting" --date="2025-05-20 09:00-10:00" --public
-view --all --public
+add "Team Meeting" --date="2025-05-20 09:00-10:00" --public --priority=1
+add "Weekly Sync" --date="2025-05-02 10:00-11:00" --recur="FREQ=WEEKLY;BYDAY=FR"
+view --date=2025-05-01:2025-05-31
 undo
 redo
 export mycalendar
-import mycalendar
 exit
 ```
 
-## Commands Overview
+`demo_instructions.txt` contains a longer walkthrough of all the features.
 
-* `login <username> [--admin|--guest]`: Switch user or role.
-* `add "Event Title" [--date="YYYY-MM-DD HH:MM-HH:MM"] [--public|--private] [--description="text"] [--priority=N] [--recur="RRULE"]`: Add event.
-* `view [--all] [--date=DATE_OR_RANGE] [--public] [--private] [--search=term] [--limit=N] [--priority=N]`: View events.
-* `edit "Title" [--date=DATE]`: Edit an existing event with interactive prompts.
-* `remove "Title" [--date=DATE]`: Remove event(s) with interactive prompts.
-* `undo`: Undo last action (multiple levels).
-* `redo`: Redo last undone action.
-* `export <filename>`: Export calendar to `.ics` file.
-* `import <filename>`: Import events from `.ics` file.
-* `settz <offset>`: Set timezone offset (e.g., 0 for UTC, 2 for UTC+2).
-* `help`: Display help text with all commands.
-* `exit`: Exit the application.
+## Commands
+
+| Command | Description |
+|---|---|
+| `login <username> [--admin \| --guest]` | Log in or switch user. A user keeps the role they were first created with. |
+| `add "Title" [options]` | Add an event (options below). |
+| `view [options]` | List events (options below). Without `--date` or `--all`, shows today. |
+| `edit "Title" [--date=RANGE]` | Edit a matching event interactively: title, description, date range, priority or recurrence rule. |
+| `remove "Title" [--date=RANGE]` | Remove matching events interactively: one of them, all of them, or none. |
+| `undo` / `redo` | Undo or redo the last command that changed data (multiple levels). |
+| `settz <offset>` | Set the timezone offset in hours, from `-12` to `14` (e.g. `0` for UTC, `2` for UTC+2). |
+| `export <file>` | Export the visible events to `<file>.ics`. |
+| `import <file>` | Import events from `<file>.ics`. Imported events belong to the current user. |
+| `help` | Show all commands and their options. |
+| `exit` / `quit` | Exit the application. |
+
+### `add` options
+
+| Option | Description |
+|---|---|
+| `--date=RANGE` | When the event takes place (see date formats below). Default: an all-day event today. A date without a time creates an all-day event. |
+| `--description="text"` | A description. |
+| `--public` | Make the event visible to all users. Events are private by default. |
+| `--priority=N` | Priority from 1 (highest) to 9. 0 means no priority. |
+| `--recur="RRULE"` | Recurrence rule (see below). |
+
+### `view` options
+
+| Option | Description |
+|---|---|
+| `--date=RANGE` | Show events that overlap this date or range. |
+| `--all` | Show all events. A recurring event is listed once, with its rule. |
+| `--public` / `--private` | Show only public or only private events. |
+| `--search=term` | Show only events whose title or description contains the term. |
+| `--priority=N` | Show only events with this priority. |
+| `--limit=N` | Maximum number of events to show (default 15, `-1` for no limit). |
+
+### Date formats
+
+| Format | Example | Meaning |
+|---|---|---|
+| `YYYY-MM-DD` | `2025-05-20` | The whole day. |
+| `YYYY-MM-DD HH:MM` | `2025-05-20 14:00` | That time (30 minutes by default). |
+| `YYYY-MM-DD HH:MM-HH:MM` | `2025-05-20 14:00-16:00` | A time range on that day. If the end is earlier than the start, the range ends the next day. |
+| `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM` | `2025-05-20 22:00-2025-05-21 02:00` | An exact range. |
+| `YYYY-MM-DD:YYYY-MM-DD` | `2025-05-01:2025-05-31` | A range of days. Both ends are included. |
+| `HH:MM-HH:MM` | `09:00-10:00` | A time range today. |
+
+Put values that contain spaces in quotes, e.g. `--date="2025-05-20 14:00-16:00"`. Dates are interpreted in the current timezone (`settz`).
+
+### Recurrence rules
+
+The rules follow the iCalendar RRULE syntax. Supported parts: `FREQ` (`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`), `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY` and `BYMONTH`.
+
+```
+FREQ=DAILY;COUNT=10                     every day, 10 times
+FREQ=WEEKLY;BYDAY=MO,WE,FR              every Monday, Wednesday and Friday
+FREQ=WEEKLY;INTERVAL=2                  every other week
+FREQ=MONTHLY;BYMONTHDAY=15              the 15th of every month
+FREQ=MONTHLY;BYDAY=4SU;COUNT=5          the 4th Sunday of the month, 5 times
+FREQ=MONTHLY;BYDAY=-1FR                 the last Friday of every month
+FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29     every 29 February
+```
+
+Occurrences never come before the event's start date. Without `COUNT` or `UNTIL`, a rule produces at most 1000 occurrences. `edit` and `remove` apply to the **whole series** of a recurring event.
 
 ## Notes
 
-* Guests cannot add or modify events.
-* Undo/redo does not apply to `view` and `export` commands.
-* The app auto-logs into the last active user on startup.
-* Partial matching is case-insensitive for event titles in `edit` and `remove` commands.
+* When a new event overlaps an existing one, you can skip it, add it anyway, or move it to one of the suggested free slots.
+* `view` and `export` don't change data, so they are not part of the undo history. Neither are commands that ended up changing nothing (skipped or denied).
+* Data files are binary and stored in `calendar_data/`. If a file is damaged, the app prints a warning and starts anyway.
 
 ## License
 

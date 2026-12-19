@@ -4,7 +4,7 @@
 #include <fstream>
 
 ExportCommand::ExportCommand(Calendar& calendar) : _calendar(calendar) {
-    _canUndo = true;
+    _canUndo = false; // exporting does not change the calendar
     _commandArgs = {
         {"filename", "Output filename for exported calendar (will add .ics extension if not present)", std::string(""), true, 0}
     };
@@ -15,7 +15,7 @@ void ExportCommand::initializeArguments() {
     std::string filename = getArgument<std::string>("filename");
     
     // Append .ics extension if not already present
-    if (filename.find(".ics") == std::string::npos) {
+    if (filename.size() < 4 || filename.substr(filename.size() - 4) != ".ics") {
         filename += ".ics";
     }
     

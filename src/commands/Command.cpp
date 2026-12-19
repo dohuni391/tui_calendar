@@ -45,7 +45,7 @@ void Command::categorizeArguments(const std::vector<std::string>& args, std::vec
     }
 }
 void Command::parsePositionalArguments(const std::vector<std::string>& args) {
-    int currentPos = 0; 
+    size_t currentPos = 0;
     // Process valid positional arguments
     for (const auto& argDef : _commandArgs) {
         if (argDef.position >= 0 && static_cast<size_t>(argDef.position) < args.size()) {
@@ -99,9 +99,17 @@ ArgumentValue Command::convertToArgumentValue(const std::string& name, const std
     const ArgumentValue& defaultValue = it->defaultValue;
 
     if (std::holds_alternative<int>(defaultValue)) {
-        return utils::parseInt(value);
+        try {
+            return utils::parseInt(value);
+        } catch (const std::exception&) {
+            throw std::invalid_argument("Invalid number for --" + name + ": '" + value + "'");
+        }
     } else if (std::holds_alternative<bool>(defaultValue)) {
-        return utils::parseBool(value);
+        try {
+            return utils::parseBool(value);
+        } catch (const std::exception&) {
+            throw std::invalid_argument("Invalid true/false value for --" + name + ": '" + value + "'");
+        }
     } else if (std::holds_alternative<std::string>(defaultValue)) {
         return value; // Value is already a string, no conversion needed.
     } else {
@@ -126,6 +134,38 @@ void Command::parseArguments(const std::vector<std::string>& args) {
     
     //Set defaults for missing optional arguments
     setDefaultValues();
+}
+
+void Command::writeSize(std::vector<char>& data, size_t value) {
+    const char* bytes = reinterpret_cast<const char*>(&value);
+    data.insert(data.end(), bytes, bytes + sizeof(size_t));
+}
+size_t Command::readSize(const std::vector<char>& data, size_t& offset) {
+    if (offset + sizeof(size_t) > data.size()) {
+        throw std::runtime_error("Corrupt command data: unexpected end of data.");
+    }
+    size_t value;
+    std::memcpy(&value, data.data() + offset, sizeof(size_t));
+    offset += sizeof(size_t);
+    return value;
+}
+void Command::writeEvent(std::vector<char>& data, const Event& event) {
+    std::vector<char> eventData = event.toBinary();
+    writeSize(data, eventData.size());
+    data.insert(data.end(), eventData.begin(), eventData.end());
+}
+Event Command::readEvent(const std::vector<char>& data, size_t& offset) {
+    size_t eventSize = readSize(data, offset);
+    if (eventSize > data.size() - offset) {
+        throw std::runtime_error("Corrupt command data: event size exceeds data.");
+    }
+    std::vector<char> eventData(data.begin() + offset, data.begin() + offset + eventSize);
+    offset += eventSize;
+    return Event::fromBinary(eventData);
+}
+void Command::writeCommandType(std::vector<char>& data, const std::string& commandType) {
+    writeSize(data, commandType.size());
+    data.insert(data.end(), commandType.begin(), commandType.end());
 }
 
 std::string Command::getDescription() const {
@@ -226,10 +266,11 @@ std::unique_ptr<Command> CommandRegistry::createCommand(const std::string& name)
     return nullptr;
 }
 std::unique_ptr<Command> CommandRegistry::createCommandFromBinary(const std::vector<char>& data) {
-    if (data.empty()) return nullptr;
+    if (data.size() < sizeof(size_t)) return nullptr;
     // Deserialize the command type
     size_t commandTypeSize;
     std::memcpy(&commandTypeSize, data.data(), sizeof(size_t));
+    if (commandTypeSize > data.size() - sizeof(size_t)) return nullptr;
     std::string commandType(data.data() + sizeof(size_t), commandTypeSize);
     size_t dataOffset = sizeof(size_t) + commandTypeSize;
 
@@ -241,6 +282,10 @@ std::unique_ptr<Command> CommandRegistry::createCommandFromBinary(const std::vec
     return command;
 }
 void CommandRegistry::listCommands() const {
+    std::cout << "undo: Undo the last modifying command\n\n"
+              << "redo: Redo the last undone command\n\n"
+              << "help: Show this help\n\n"
+              << "exit: Exit the application\n" << std::endl;
     for (const auto& pair : _commands) {
         auto commandInstance = pair.second(); // Create a temporary command to get its description
         if (commandInstance) {
@@ -306,22 +351,20 @@ void CommandLineInterface::processCommand(const std::string& input) {
         return;
     }
     
-    if (commandName == "undo") {
-        if (!_history.undo()) {
-            std::cout << "No command to undo or undo failed." << std::endl;
-        } else {
-            // Save command history after successful undo
+    if (commandName == "undo" || commandName == "redo") {
+        try {
+            bool ok = (commandName == "undo") ? _history.undo() : _history.redo();
+            if (!ok) {
+                std::cout << "No command to " << commandName << "." << std::endl;
+                return;
+            }
+            // Persist the history and the calendar after a successful undo/redo
             _history.save();
-        }
-        return;
-    }
-
-    if (commandName == "redo") {
-        if (!_history.redo()) {
-            std::cout << "No command to redo or redo failed." << std::endl;
-        } else {
-            // Save command history after successful redo
-            _history.save();
+            if (_calendar.getUser().getRole() != User::Role::GUEST) {
+                _calendar.saveToBinaryFile();
+            }
+        } catch (const std::exception& e) {
+            std::cout << "Error during " << commandName << ": " << e.what() << std::endl;
         }
         return;
     }
@@ -362,46 +405,48 @@ void CommandLineInterface::loadCommandHistory() {
         return;
     }
 
-    _history.clear();
+    infile.seekg(0, std::ios::end);
+    const std::streamoff fileSize = infile.tellg();
+    infile.seekg(0, std::ios::beg);
 
-    size_t historySize;
-    infile.read(reinterpret_cast<char*>(&historySize), sizeof(historySize));
-    for (size_t i = 0; i < historySize; ++i) {
-        // Read the size of the command data
-        size_t dataSize;
-        infile.read(reinterpret_cast<char*>(&dataSize), sizeof(dataSize));
-
-        // Read the command data
-        std::vector<char> data(dataSize);
-        infile.read(data.data(), dataSize);
-
-        if (data.empty()) {
-            continue;
+    // Reads `count` commands into the history or the redo stack
+    auto readCommands = [&](bool intoHistory) {
+        size_t count = 0;
+        if (!infile.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+            throw std::runtime_error("unexpected end of file");
         }
-
-        if (auto command = _registry.createCommandFromBinary(data)) {
-            _history.addToHistory(std::move(command));
-        } else {
-            throw std::runtime_error("Failed to create command from binary data.");
+        for (size_t i = 0; i < count; ++i) {
+            size_t dataSize = 0;
+            if (!infile.read(reinterpret_cast<char*>(&dataSize), sizeof(dataSize)) ||
+                dataSize > static_cast<size_t>(fileSize)) {
+                throw std::runtime_error("corrupt entry");
+            }
+            std::vector<char> data(dataSize);
+            if (!infile.read(data.data(), dataSize)) {
+                throw std::runtime_error("unexpected end of file");
+            }
+            if (data.empty()) {
+                continue; // commands without state (e.g. from older versions)
+            }
+            auto command = _registry.createCommandFromBinary(data);
+            if (!command) {
+                throw std::runtime_error("unknown command entry");
+            }
+            if (intoHistory) {
+                _history.addToHistory(std::move(command));
+            } else {
+                _history.addToRedoStack(std::move(command));
+            }
         }
+    };
+
+    try {
+        _history.clear();
+        readCommands(true);
+        readCommands(false);
+    } catch (const std::exception& e) {
+        // A damaged or incompatible history file must not prevent the app from starting
+        std::cerr << "Warning: could not load command history (" << e.what() << "). Starting with empty history." << std::endl;
+        _history.clear();
     }
-
-    size_t redoStackSize;
-    infile.read(reinterpret_cast<char*>(&redoStackSize), sizeof(redoStackSize));
-    for (size_t i = 0; i < redoStackSize; ++i) {
-        // Read the size of the command data
-        size_t dataSize;
-        infile.read(reinterpret_cast<char*>(&dataSize), sizeof(dataSize));
-
-        // Read the command data
-        std::vector<char> data(dataSize);
-        infile.read(data.data(), dataSize);
-
-        if (auto command = _registry.createCommandFromBinary(data)) {
-            _history.addToRedoStack(std::move(command));
-        } else {
-            throw std::runtime_error("Failed to create command from binary data.");
-        }
-    }
-    infile.close();
 }

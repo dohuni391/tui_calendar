@@ -1,6 +1,7 @@
 #include "commands/RemoveCommand.hpp"
 #include "Utils.hpp"
 #include "security/Permission.hpp"
+#include <cstring>
 #include <iostream>
 #include <algorithm>
 #include <cctype>
@@ -25,7 +26,7 @@ void RemoveCommand::initializeArguments() {
         _dateRange = {Date::GetToday(), Date::GetToday()};
     } else {
         _hasDateRange = true;
-        _dateRange = utils::parseDateRange(dateStr, hasTime);
+        _dateRange = utils::parseDateRange(dateStr, hasTime, _calendar.getTimezoneOffset());
     }
 
     validateArguments();
@@ -79,13 +80,10 @@ std::vector<Event> RemoveCommand::getMatchingEvents() const {
                 result.push_back(event);    
             }
         } else {
-            // Recurring event - get occurrences in view range
-            auto occurrences = getOccurrencesInRange(event);
-            for (const Date& date : occurrences) {
-                Event occurrence(event);
-                occurrence.setStartDate(date);
-                occurrence.setEndDate(date + event.getDuration());
-                result.push_back(occurrence);
+            // Recurring event - match the whole series if any occurrence is in range.
+            // (Individual occurrences are not stored, so the series itself is what gets changed.)
+            if (!getOccurrencesInRange(event).empty()) {
+                result.push_back(event);
             }
         }
     }
@@ -112,6 +110,8 @@ std::vector<Event> RemoveCommand::getMatchingEvents() const {
 }
 
 void RemoveCommand::execute() {
+    _canUndo = false; // only recorded in the undo history once events were actually removed
+
     // Check user permissions
     if (_calendar.getUser().getRole() == User::Role::GUEST) {
         std::cout << "Permission denied: Guest users cannot remove events." << std::endl;
@@ -183,6 +183,7 @@ void RemoveCommand::execute() {
         _removedEvents.push_back(e);
     }
     _removed = true;
+    _canUndo = true;
     std::cout << "Removed " << toRemove.size() << " event(s)" << ".";
     std::cout << std::endl;
 }
@@ -207,48 +208,25 @@ void RemoveCommand::redo() {
 
 std::vector<char> RemoveCommand::serialize() const {
     std::vector<char> data;
-    
-    // Serialize command type and size
-    std::string commandType = getName();
-    size_t commandTypeSize = commandType.size();
-    data.resize(sizeof(size_t));
-    std::memcpy(data.data(), &commandTypeSize, sizeof(size_t));
-    data.insert(data.end(), commandType.begin(), commandType.end());
-
-    // Serialize the boolean _removed
+    writeCommandType(data, getName());
     data.push_back(_removed ? 1 : 0);
-
-    // Serialize the _removedEvents vector
-    size_t numEvents = _removedEvents.size();
-    size_t currentSize = data.size();
-    data.resize(currentSize + sizeof(size_t));
-    std::memcpy(data.data() + currentSize, &numEvents, sizeof(size_t));
-    
-    // Serialize each event
+    writeSize(data, _removedEvents.size());
     for (const auto& event : _removedEvents) {
-        auto eventData = event.toBinary();
-        data.insert(data.end(), eventData.begin(), eventData.end());
+        writeEvent(data, event);
     }
-
     return data;
 }
 
 void RemoveCommand::deserialize(const std::vector<char>& data, size_t offset) {
-    // Deserialize the boolean _removed
+    if (offset >= data.size()) {
+        throw std::runtime_error("Corrupt remove command data.");
+    }
     _removed = data[offset] == 1;
     offset += 1;
 
-    // Deserialize the _removedEvents vector
-    size_t numEvents;
-    std::memcpy(&numEvents, data.data() + offset, sizeof(size_t));
-    offset += sizeof(size_t);
-    
+    size_t numEvents = readSize(data, offset);
     _removedEvents.clear();
     for (size_t i = 0; i < numEvents; ++i) {
-        // Use fixed size based on Event structure
-        auto eventData = std::vector<char>(data.begin() + offset, 
-                                          data.begin() + offset + sizeof(Event));
-        _removedEvents.push_back(Event::fromBinary(eventData));
-        offset += sizeof(Event);
+        _removedEvents.push_back(readEvent(data, offset));
     }
 }

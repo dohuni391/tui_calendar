@@ -35,6 +35,15 @@ private:
     ArgumentValue convertToArgumentValue(const std::string& name, const std::string& value) const;
     void storeArgument(const std::string& name, const std::string& value);
 
+protected:
+    // Binary helpers for command (de)serialization. Events are stored with a size prefix
+    // so they can be read back without knowing their length in advance.
+    static void writeEvent(std::vector<char>& data, const Event& event);
+    static Event readEvent(const std::vector<char>& data, size_t& offset);
+    static void writeSize(std::vector<char>& data, size_t value);
+    static size_t readSize(const std::vector<char>& data, size_t& offset);
+    static void writeCommandType(std::vector<char>& data, const std::string& commandType);
+
 public:
     virtual ~Command() = default;
     void parseArguments(const std::vector<std::string>& args);
@@ -79,7 +88,7 @@ private:
 
 
 public:
-    CommandHistory(Calendar& calendar) : _currentIndex(-1), _calendar(calendar), _history(), _redoStack() {}
+    CommandHistory(Calendar& calendar) : _history(), _redoStack(), _currentIndex(static_cast<size_t>(-1)), _calendar(calendar) {}
 
     void executeCommand(std::unique_ptr<Command> command);
     bool undo();

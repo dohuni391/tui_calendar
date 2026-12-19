@@ -71,48 +71,51 @@ void UserManager::loadUsers() {
         return; // No users to load yet
     }
     
+    // Reads a size-prefixed username and a role; returns false if the data is invalid
+    auto readUser = [](std::ifstream& in, std::string& username, User::Role& role) {
+        size_t usernameSize = 0;
+        if (!in.read(reinterpret_cast<char*>(&usernameSize), sizeof(size_t)) || usernameSize > 1024) {
+            return false;
+        }
+        username.assign(usernameSize, ' ');
+        if (!in.read(&username[0], usernameSize)) {
+            return false;
+        }
+        int roleValue = 0;
+        if (!in.read(reinterpret_cast<char*>(&roleValue), sizeof(User::Role)) ||
+            roleValue < User::Role::ADMIN || roleValue > User::Role::GUEST) {
+            return false;
+        }
+        role = static_cast<User::Role>(roleValue);
+        return true;
+    };
+
     // Try to load users data
     std::ifstream userFile(USER_DATA_FILE, std::ios::binary);
     if (userFile.is_open()) {
-        // Read number of users
-        size_t userCount;
-        userFile.read(reinterpret_cast<char*>(&userCount), sizeof(size_t));
-        
-        // Read each user
-        for (size_t i = 0; i < userCount; ++i) {
-            // Read username
-            size_t usernameSize;
-            userFile.read(reinterpret_cast<char*>(&usernameSize), sizeof(size_t));
-            std::string username(usernameSize, ' ');
-            userFile.read(&username[0], usernameSize);
-            
-            // Read role
-            User::Role role;
-            userFile.read(reinterpret_cast<char*>(&role), sizeof(User::Role));
-            
-            // Add to user roles map
-            _userRoles[username] = role;
+        size_t userCount = 0;
+        if (userFile.read(reinterpret_cast<char*>(&userCount), sizeof(size_t))) {
+            for (size_t i = 0; i < userCount; ++i) {
+                std::string username;
+                User::Role role;
+                if (!readUser(userFile, username, role)) {
+                    std::cerr << "Warning: user data file is corrupt; some users were not loaded." << std::endl;
+                    break;
+                }
+                _userRoles[username] = role;
+            }
         }
-        
         userFile.close();
     }
     
     // Try to load last user data
     std::ifstream lastUserFile(LAST_USER_FILE, std::ios::binary);
     if (lastUserFile.is_open()) {
-        // Read username
-        size_t usernameSize;
-        lastUserFile.read(reinterpret_cast<char*>(&usernameSize), sizeof(size_t));
-        std::string username(usernameSize, ' ');
-        lastUserFile.read(&username[0], usernameSize);
-        
-        // Read role
+        std::string username;
         User::Role role;
-        lastUserFile.read(reinterpret_cast<char*>(&role), sizeof(User::Role));
-        
-        // Create last logged in user
-        _lastLoggedInUser = User(username, role);
-        
+        if (readUser(lastUserFile, username, role) && !username.empty()) {
+            _lastLoggedInUser = User(username, role);
+        }
         lastUserFile.close();
     }
 }

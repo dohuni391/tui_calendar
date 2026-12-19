@@ -10,7 +10,7 @@ private:
     Calendar& _calendar;
     Event _originalEvent;
     Event _editedEvent;
-    bool _hasDateRange;
+    bool _hasDateRange = false;
     std::pair<Date, Date> _dateRange;
     std::string _title;
     bool _edited = false;

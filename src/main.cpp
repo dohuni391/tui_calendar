@@ -9,7 +9,7 @@
 #include <string> // Required for std::string and std::getline
 #include <memory> // Required for std::make_unique
 
-int main(int argc, char* argv[]) {
+int main() {
     // Create user manager to access saved user data
     UserManager userManager;
     
@@ -37,9 +37,12 @@ int main(int argc, char* argv[]) {
     std::string input;
     while (true) {
         std::cout << "> ";
-        std::getline(std::cin, input);
+        if (!std::getline(std::cin, input)) {
+            std::cout << std::endl;
+            break; // End of input (EOF / Ctrl+D)
+        }
 
-        if (input == "exit") {
+        if (input == "exit" || input == "quit") {
             break;
         }
 

@@ -2,6 +2,7 @@
 #include "calendar/Calendar.hpp"
 #include "Utils.hpp"
 #include "security/Permission.hpp"
+#include <cstring>
 #include <iostream>
 #include <algorithm>
 
@@ -24,7 +25,7 @@ void EditCommand::initializeArguments() {
         _dateRange = {Date::GetToday(), Date::GetToday()};
     } else {
         _hasDateRange = true;
-        _dateRange = utils::parseDateRange(dateStr, hasTime);
+        _dateRange = utils::parseDateRange(dateStr, hasTime, _calendar.getTimezoneOffset());
     }
 }
 
@@ -76,13 +77,10 @@ std::vector<Event> EditCommand::getMatchingEvents() const {
                 result.push_back(event);    
             }
         } else {
-            // Recurring event - get occurrences in view range
-            auto occurrences = getOccurrencesInRange(event);
-            for (const Date& date : occurrences) {
-                Event occurrence(event);
-                occurrence.setStartDate(date);
-                occurrence.setEndDate(date + event.getDuration());
-                result.push_back(occurrence);
+            // Recurring event - match the whole series if any occurrence is in range.
+            // (Individual occurrences are not stored, so the series itself is what gets changed.)
+            if (!getOccurrencesInRange(event).empty()) {
+                result.push_back(event);
             }
         }
     }
@@ -109,6 +107,8 @@ std::vector<Event> EditCommand::getMatchingEvents() const {
 }
 
 void EditCommand::execute() {
+    _canUndo = false; // only recorded in the undo history once an event was actually edited
+
     // Check user permissions
     if (_calendar.getUser().getRole() == User::Role::GUEST) {
         std::cout << "Permission denied: Guest users cannot edit events." << std::endl;
@@ -132,7 +132,8 @@ void EditCommand::execute() {
     std::cout << "Select event to edit [1-" << matches.size() << "]: ";
     std::string input;
     std::getline(std::cin, input);
-    int choice = utils::parseInt(input);
+    int choice = 0;
+    try { choice = utils::parseInt(input); } catch (const std::exception&) { choice = 0; }
     if (choice < 1 || choice > (int)matches.size()) {
         std::cout << "Invalid selection.\n";
         return;
@@ -143,9 +144,10 @@ void EditCommand::execute() {
 
     while (true) {
         std::cout << "\nWhat would you like to edit?\n";
-        std::cout << "1) Title\n2) Description\n3) Date range\n4) Priority\n5) Recurrence rule\nChoice [1-6]/quit: ";
-        std::getline(std::cin, input);
+        std::cout << "1) Title\n2) Description\n3) Date range\n4) Priority\n5) Recurrence rule\nChoice [1-5]/quit: ";
+        if (!std::getline(std::cin, input)) break;
 
+        try {
         if (input == "1") {
             std::cout << "New title [" << _editedEvent.getTitle() << "]: ";
             std::getline(std::cin, input);
@@ -155,11 +157,11 @@ void EditCommand::execute() {
             std::getline(std::cin, input);
             if (!input.empty()) _editedEvent.setDescription(input);
         } else if (input == "3") {
-            std::cout << "New date range (YYYY-MM-DD HH:MM - YYYY-MM-DD HH:MM): ";
+            std::cout << "New date range (e.g. YYYY-MM-DD, YYYY-MM-DD HH:MM-HH:MM or YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM): ";
             std::getline(std::cin, input);
             if (!input.empty()) {
                 bool hasTime = false;
-                auto range = utils::parseDateRange(input, hasTime);
+                auto range = utils::parseDateRange(input, hasTime, _calendar.getTimezoneOffset());
                 _editedEvent.setStartDate(range.first);
                 _editedEvent.setEndDate(range.second);
                 _editedEvent.setIsAllDay(!hasTime);
@@ -186,11 +188,19 @@ void EditCommand::execute() {
         } else {
             break;
         }
+        } catch (const std::exception& ex) {
+            std::cout << "Invalid input: " << ex.what() << "\n";
+        }
+    }
+    if (_editedEvent == _originalEvent && _editedEvent.isPublic() == _originalEvent.isPublic()) {
+        std::cout << "No changes made.\n";
+        return;
     }
     _calendar.removeEvent(_originalEvent);
     _calendar.addEvent(std::make_unique<Event>(_editedEvent));
     std::cout << "Event updated.\n";
     _edited = true;
+    _canUndo = true;
 }
 
 void EditCommand::undo() {
@@ -205,44 +215,25 @@ void EditCommand::redo() {
     if (_edited) { return; }
     _calendar.removeEvent(_originalEvent);
     _calendar.addEvent(std::make_unique<Event>(_editedEvent));
+    _edited = true;
     std::cout << "Edit redone.\n";
 }
 
 std::vector<char> EditCommand::serialize() const {
     std::vector<char> data;
-
-    // Serialize the command type and size
-    std::string commandType = getName();
-    size_t commandTypeSize = commandType.size();
-    data.resize(sizeof(size_t));
-    std::memcpy(data.data(), &commandTypeSize, sizeof(size_t));
-    data.insert(data.end(), commandType.begin(), commandType.end());
-
-    // Serialize the boolean _edited
+    writeCommandType(data, getName());
     data.push_back(_edited ? 1 : 0);
-
-    // Serialize the original event
-    auto originalData = _originalEvent.toBinary();
-    data.insert(data.end(), originalData.begin(), originalData.end());
-
-    // Serialize the edited event
-    auto editedData = _editedEvent.toBinary();
-    data.insert(data.end(), editedData.begin(), editedData.end());
-
+    writeEvent(data, _originalEvent);
+    writeEvent(data, _editedEvent);
     return data;
 }
 
 void EditCommand::deserialize(const std::vector<char>& data, size_t offset) {
-    // Deserialize the boolean _edited
+    if (offset >= data.size()) {
+        throw std::runtime_error("Corrupt edit command data.");
+    }
     _edited = data[offset] == 1;
     offset += 1;
-
-    // Deserialize the original event
-    auto originalData = std::vector<char>(data.begin() + offset, data.begin() + offset + sizeof(Event));
-    _originalEvent = Event::fromBinary(originalData);
-    offset += sizeof(Event);
-
-    // Deserialize the edited event
-    auto editedData = std::vector<char>(data.begin() + offset, data.begin() + offset + sizeof(Event));
-    _editedEvent = Event::fromBinary(editedData);
+    _originalEvent = readEvent(data, offset);
+    _editedEvent = readEvent(data, offset);
 }

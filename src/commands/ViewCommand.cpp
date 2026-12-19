@@ -7,7 +7,7 @@
 
 ViewCommand::ViewCommand(Calendar& calendar) : _calendar(calendar), _showAll(false), _priorityFilter(-1), _isPublicFilter(false), _isPrivateFilter(false), _limit(15), _showPast(false) {
     _commandArgs = {
-        {"date", "Show events for a specific or ranged date/time (YYYY-MM-DD HH:MM)", ArgumentValue(""), false, -1},
+        {"date", "Show events for a specific or ranged date/time (YYYY-MM-DD HH:MM)", ArgumentValue(std::string("")), false, -1},
         {"all", "Show all events", ArgumentValue(false), false, -1},
         {"priority", "Filter by priority level (0-9)", ArgumentValue(-1), false, -1},
         {"public", "Filter by public events", ArgumentValue(false), false, -1},
@@ -26,11 +26,12 @@ void ViewCommand::initializeArguments() {
     std::string dateStr = getArgument<std::string>("date");
     if (dateStr.empty()) {
         _startDate = Date::GetToday();
+        _startDate.assumeTimezoneOffset(_calendar.getTimezoneOffset());
         _endDate = _startDate;
         _endDate.addDays(1); // Default to the next day
     } else {
         // Parse date range
-        std::pair<Date, Date> dateRange = utils::parseDateRange(dateStr, hasTime);
+        std::pair<Date, Date> dateRange = utils::parseDateRange(dateStr, hasTime, _calendar.getTimezoneOffset());
         _startDate = dateRange.first;
         _endDate = dateRange.second;
     }
@@ -190,7 +191,7 @@ void ViewCommand::printList(const std::vector<Event>& events) const {
         std::cout << "- " << event << "\n";
     }
     // Apply limit if specified
-    if (events.size() == _limit) {
+    if (_limit > 0 && events.size() == static_cast<size_t>(_limit)) {
         std::cout << "Reached the maximum limit of displaying events. (adjust with --limit)" << std::endl;
     }
 }

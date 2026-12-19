@@ -24,7 +24,7 @@ private:
     int _durationInMinutes; // Duration in minutes for the event
 
 public:
-    Event() : _title(""), _description(""), _priority(0), _isAllDay(false), _isPublic(false), _startDate(Date()), _endDate(Date()), _rule(RecurrenceRule()), _durationInMinutes(0), _ownerUsername("guest"), _timezoneOffset(0) {}
+    Event() : _title(""), _description(""), _priority(0), _isPublic(false), _startDate(Date()), _endDate(Date()), _rule(RecurrenceRule()), _isAllDay(false), _ownerUsername("guest"), _timezoneOffset(0), _durationInMinutes(0) {}
     Event(const std::string& title, const std::string& description, Date startDate, Date endDate, int priority = 0, bool isAllDay = false, bool isPublic = false, const RecurrenceRule& rule = RecurrenceRule(), const std::string& ownerUsername = "guest", int timezoneOffset = 0); // Note: startDate and endDate are now by value
     Event(const std::string& title, const Date& date) : Event(title, "", date, date, 0, true, false) {};
     const std::string& getTitle() const { return _title; }
@@ -54,6 +54,8 @@ public:
     void setEndDate(const Date& endDate);
     void setRecurrenceRule(const RecurrenceRule& rule) { _rule = rule; }
     void setOwnerUsername(const std::string& ownerUsername) { _ownerUsername = ownerUsername; }
+    // Converts the event to the given timezone offset (all-day events keep their calendar day).
+    void convertTimezone(int offset);
     
     // Icalendar string parsing
     const std::string toIcalendarString() const;
