@@ -134,7 +134,7 @@ const std::string RecurrenceRule::toIcalendarString() const {
     ss << "FREQ=" << freqMap.at(_frequency);
     ss << ";INTERVAL=" << getInterval();
 
-    if (_frequency == Frequency::WEEKLY) {
+    if (_frequency == Frequency::WEEKLY && !_daysOfWeek.empty()) {
         ss << ";BYDAY=";
         const auto& daysOfWeek = getDaysOfWeekArray();
         bool isFirst = true;
@@ -145,13 +145,13 @@ const std::string RecurrenceRule::toIcalendarString() const {
             }
         }
     } else if (_frequency== Frequency::MONTHLY) {
-        if (_by == By::DAY) {
+        if (_by == By::DAY && !_daysOfWeek.empty()) {
             const auto& daysOfWeek = getDaysOfWeek();
             ss << ";BYDAY=";
             for (const auto& dayOfWeek : daysOfWeek) {
                 ss << (dayOfWeek == *daysOfWeek.begin() ? "" : ",") << dayOfWeek.first << dayOfWeekStr[dayOfWeek.second];
             }
-        } else if (_by == By::DATE) {
+        } else if (_by == By::DATE && !_daysOfMonth.empty()) {
             const auto& daysOfMonth = getDaysOfMonth();
             ss << ";BYMONTHDAY=";
             for (const auto& day : daysOfMonth) {
@@ -159,15 +159,15 @@ const std::string RecurrenceRule::toIcalendarString() const {
             }
         }
     } else if (_frequency == Frequency::YEARLY) {
-        ss << ";BYMONTH=" << _month;
-        if (_by == By::DAY) {
+        if (_month != 0) ss << ";BYMONTH=" << _month;
+        if (_by == By::DAY && !_daysOfWeek.empty()) {
             const auto& daysOfWeek = getDaysOfWeek();
             ss << ";BYDAY=";
             for (const auto& day : daysOfWeek) {
                 ss << (day == *daysOfWeek.begin() ? "" : ",") << day.first << dayOfWeekStr[day.second];
             }
 
-        } else if (_by == By::DATE) {
+        } else if (_by == By::DATE && !_daysOfMonth.empty()) {
             const auto& daysOfMonth = getDaysOfMonth();
             ss << ";BYMONTHDAY=";
             for (const auto& day : daysOfMonth) {
